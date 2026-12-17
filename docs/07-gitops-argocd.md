@@ -27,14 +27,14 @@ This required:
 
 ## After: ArgoCD ApplicationSet
 
-A single `ApplicationSet` CRD replaces all 37 ECS service deployment scripts. ArgoCD watches the Git repo and automatically applies any change to the matching namespace.
+A single `ApplicationSet` CRD replaces dozens of per-service ECS deployment scripts. ArgoCD watches the Git repo and automatically applies any change to the matching namespace.
 
 ```yaml
 # infrastructure/argocd/resources/prd/applicationset.yaml
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
-  name: copilot-apps-prd
+  name: platform-apps-prd
   namespace: argocd
 spec:
   generators:
@@ -53,9 +53,9 @@ spec:
         argocd.argoproj.io/sync-wave: "10"
     spec:
       destination:
-        namespace: '{{ index (splitList "/" .path.path) 3 }}-copilot'
+        namespace: '{{ index (splitList "/" .path.path) 3 }}-platform'
         server: https://kubernetes.default.svc
-      project: copilot
+      project: platform
       source:
         path: "{{ .path.path }}"
         repoURL: https://github.com/acme-org/iac-gcp.git
@@ -129,7 +129,7 @@ creation_rules:
 Wave 0:  Namespace + ServiceAccount + Gateway (networking.gke.io infra)
 Wave 1:  Databases (ClickHouse StatefulSet)
 Wave 5:  Datastores consumers (Redis, Kafka consumers)
-Wave 10: Application services (all 23 workloads)
+Wave 10: Application services (consolidated workloads)
 Wave 20: Ingress routes (HTTPRoutes, GCPBackendPolicy)
 ```
 

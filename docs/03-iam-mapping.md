@@ -34,26 +34,26 @@ module "iam_assumable_role_custom" {
 
 ## The GCP Model: Workload Identity
 
-GKE uses **Workload Identity** (WI): a Kubernetes ServiceAccount (KSA) is annotated to impersonate a GCP IAM Service Account (GSA). The binding is namespace-scoped, so each environment (`stg-copilot`, `uat-copilot`, `prd-copilot`) has its own SA.
+GKE uses **Workload Identity** (WI): a Kubernetes ServiceAccount (KSA) is annotated to impersonate a GCP IAM Service Account (GSA). The binding is namespace-scoped, so each environment (`stg-platform`, `uat-platform`, `prd-platform`) has its own SA.
 
 ```yaml
-# infrastructure/overlays/prd/serviceaccounts/copilot-sa.yaml
+# infrastructure/overlays/prd/serviceaccounts/platform-sa.yaml
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: copilot-sa
-  namespace: prd-copilot
+  name: platform-sa
+  namespace: prd-platform
   annotations:
-    iam.gke.io/gcp-service-account: copilot-gke@prj-acme-prd.iam.gserviceaccount.com
+    iam.gke.io/gcp-service-account: platform-gke@prj-acme-prd.iam.gserviceaccount.com
 ```
 
 ```hcl
 # Terraform: bind KSA to GSA
 resource "google_service_account_iam_binding" "workload_identity" {
-  service_account_id = google_service_account.copilot_gke.name
+  service_account_id = google_service_account.platform_gke.name
   role               = "roles/iam.workloadIdentityUser"
   members = [
-    "serviceAccount:prj-acme-prd.svc.id.goog[prd-copilot/copilot-sa]"
+    "serviceAccount:prj-acme-prd.svc.id.goog[prd-platform/platform-sa]"
   ]
 }
 ```
@@ -76,7 +76,7 @@ resource "google_service_account_iam_binding" "workload_identity" {
 
 ## Migration Steps
 
-1. Create one GSA per environment in GCP (`copilot-gke@prj-acme-{stg,prd}`)
+1. Create one GSA per environment in GCP (`platform-gke@prj-acme-{stg,prd}`)
 2. Grant only the permissions each environment needs (least-privilege from day 1)
 3. Annotate KSA with `iam.gke.io/gcp-service-account`
 4. Test: `kubectl exec` into a pod and verify `gcloud auth list` shows the expected identity

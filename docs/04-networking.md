@@ -5,21 +5,21 @@
 ```
 Internet
   └── AWS WAF
-      └── CloudFront (5 distributions: wyzard prd, wyzard stg, images, wyzai, roundcircle)
+      └── CloudFront (5 distributions: prd-web, stg-web, static-assets, ai-edge, marketing)
           └── ALB (prd-alb, stg-alb, uat-alb)
               └── ECS Services (target groups per service)
                   └── AWS Cloud Map (service discovery within VPC)
 ```
 
-**Route 53** managed 48 hosted zones (product domains, marketing domains, email subdomains).
+**Route 53** managed our product, marketing and internal hosted zones.
 
 Each service had:
 - A dedicated ALB target group (HTTP or gRPC)
-- An ALB listener rule matching on host header (`azmuth.acme-corp.com`)
+- An ALB listener rule matching on host header (`llm-gateway.acme-corp.com`)
 - A CloudWatch health check
-- A Cloud Map service record (`azmuth.prd.internal`)
+- A Cloud Map service record (`llm-gateway.prd.internal`)
 
-Managing 37 services meant **37+ listener rules** per ALB, with priority ordering that was easy to misconfigure.
+Managing the full fleet meant **dozens of listener rules** per ALB, with priority ordering that was easy to misconfigure.
 
 ---
 
@@ -41,15 +41,15 @@ Internet
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: Gateway
 metadata:
-  name: prd-copilot-gateway
-  namespace: prd-copilot
+  name: prd-platform-gateway
+  namespace: prd-platform
   annotations:
     networking.gke.io/certmap: "prd-acme-corp-map"   # managed cert map
 spec:
   gatewayClassName: gke-l7-global-external-managed
   addresses:
     - type: NamedAddress
-      value: prd-copilot-ip                            # static external IP
+      value: prd-platform-ip                            # static external IP
   listeners:
     - name: http
       protocol: HTTP
@@ -66,10 +66,10 @@ apiVersion: gateway.networking.k8s.io/v1beta1
 kind: HTTPRoute
 metadata:
   name: billing-service
-  namespace: prd-copilot
+  namespace: prd-platform
 spec:
   parentRefs:
-    - name: prd-copilot-gateway
+    - name: prd-platform-gateway
   hostnames:
     - billing.acme-corp.com
   rules:
@@ -110,6 +110,6 @@ ignoreDifferences:
 
 ---
 
-## DNS: What Stayed on Route53
+## DNS: Phase 1 Route 53 Bridge → Phase 2 Cloud DNS Cutover
 
-Route53 was not migrated — all 48 hosted zones remain on AWS. The GKE Gateway's static IP is referenced as an `A` record in Route53, replacing the old ALB alias records. CloudFront distributions that served static assets were updated to point at GCS buckets directly.
+During the initial compute cutover (Phase 1), Route 53 hosted zones stayed on AWS temporarily: the GKE Gateway's static IP was referenced as an `A` record in Route 53, replacing the old ALB alias records, while CloudFront static-asset distributions pointed at GCS/S3 origins. In Phase 2, after staging load tests, DNS hosting was migrated from **Route 53 to Google Cloud DNS** with zero downtime (GoDaddy remained the registrar).

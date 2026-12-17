@@ -1,49 +1,32 @@
-# 05 — Data Layer: What Moved, What Stayed
+# 05 — Data Layer: Phase 1 Bridges & Phase 2 Consolidation
 
 ## Decision Framework
 
-For each data store, we evaluated:
-1. **Migration risk** — can we do it zero-downtime? What's the rollback plan?
-2. **Cost delta** — does GCP equivalent save money?
-3. **Operational complexity** — is GCP's managed service actually simpler?
+Migrating compute and stateful stores simultaneously multiplies blast radius. We split data migration into two deliberate phases:
+
+1. **Phase 1 (Compute Cutover):** Keep transactional stores (`RDS`, `ElastiCache`, `S3`, `Neo4j`) and Confluent Cloud temporarily on AWS so ECS → GKE workload migration stayed reversible, while migrating ClickHouse immediately to a GKE StatefulSet (`pd-ssd` + `reclaimPolicy: Retain`).
+2. **Phase 2 (Full GCP Consolidation):** Once GKE workloads stabilized, retire AWS dependencies by migrating DNS (`Route 53 → Cloud DNS`), messaging (`Confluent Cloud → GCP MSAK`), databases (`RDS → Cloud SQL`, `ElastiCache → Memorystore`, `Neo4j → GCE`) and object storage (`S3 → GCS`).
 
 ---
 
-## RDS MySQL — Stayed on AWS
+## RDS MySQL → Cloud SQL (Phase 1 Bridge → Phase 2 Cutover)
 
-**Decision: Keep on AWS**
-
-| Factor | Assessment |
-|--------|-----------|
-| Migration risk | High — live database, zero-downtime requires DMS or replication lag tolerance |
-| Cost delta | Negligible — Cloud SQL equivalent pricing is similar |
-| Complexity | Cloud SQL + Cloud SQL Proxy adds latency from GKE (cross-cloud) |
-
-**How GKE services connect:** Cloud SQL Proxy sidecar was considered but rejected. Instead, services connect to RDS over the public endpoint with SSL (`sslmode=require`). The latency (GKE asia-southeast1 → RDS ap-southeast-1) is acceptable (< 5ms intra-region). The connection string is stored as a SOPS-encrypted secret in Git.
+- **Phase 1:** GKE workloads connected to existing Multi-AZ RDS over TLS (`sslmode=require`, `<5 ms` regional latency between `asia-southeast1` and `ap-southeast-1`) using SOPS-encrypted secrets, avoiding double-hop sidecar proxies.
+- **Phase 2:** Consolidated database tier into **GCP Cloud SQL**, retiring the legacy AWS RDS footprint completely.
 
 ---
 
-## ElastiCache Redis — Stayed on AWS
+## ElastiCache Redis → Memorystore (Valkey)
 
-**Decision: Keep on AWS**
-
-Redis is used for session storage and short-lived caches. Migration was deprioritized because:
-- Redis data is ephemeral (sessions expire; caches rebuild)
-- Memorystore Redis (GCP) is not materially cheaper
-- Migration window for session stores risks user logouts at scale
-
-GKE services connect via the existing private endpoint URL.
+- **Phase 1:** Ephemeral session/cache stores remained on ElastiCache during ECS → GKE traffic switching so user sessions did not drop mid-cutover.
+- **Phase 2:** Cut over cache endpoints to **GCP Memorystore (Valkey)** inside the same private GCP VPC.
 
 ---
 
-## Neo4j — Stayed on AWS
-
-**Decision: Keep on AWS (EC2 ASG)**
+## Neo4j (EC2 ASG → GCE)
 
 ```hcl
-# Neo4j runs on EC2 with dedicated 100GB gp3 data volume
-# ASG: min=0, max=1, desired=1
-# Key pattern: data volume has delete_on_termination=false
+# Phase 1 legacy EC2 backing pattern (delete_on_termination=false)
 block_device_mappings = [
   {
     device_name = "/dev/sdf"
@@ -52,16 +35,14 @@ block_device_mappings = [
 ]
 ```
 
-Moving Neo4j to GKE as a StatefulSet was scoped and rejected:
-- Neo4j does not have a production-ready GKE operator at the time of migration
-- The EC2 ASG pattern is well-understood and stable
-- SSM-based access works fine from GKE (cross-cloud over internet with TLS)
+- **Phase 1:** Kept the EC2 ASG running (`min=0, max=1, desired=1`) with dedicated gp3 storage during compute cutover.
+- **Phase 2:** Re-hosted on GCP Compute Engine (`GCE`) inside the GCP VPC to eliminate cross-cloud hops.
 
 ---
 
-## ClickHouse — Migrated to GKE StatefulSet
+## ClickHouse — Migrated to GKE StatefulSet (Phase 1)
 
-**Decision: Migrate to GKE**
+**Decision: Migrate immediately to GKE**
 
 ClickHouse was self-managed on EC2. Moving to GKE StatefulSet gave:
 - No EC2 reservation overhead
@@ -94,22 +75,17 @@ allowVolumeExpansion: true
 
 ---
 
-## Confluent Cloud Kafka — Stayed on AWS
+## Kafka: Phase 1 AWS Bridge → Phase 2 GCP MSAK Cutover
 
-**Decision: Keep on AWS (Confluent Cloud)**
+**Phase 1 Decision (Compute Cutover):** Keep Confluent Cloud on AWS temporarily to avoid coupling compute and messaging cutover risk simultaneously. GKE services connected over regional TLS/SASL endpoints without code changes.
 
-Confluent Cloud is a managed service running on AWS infrastructure. It is not tied to EC2 or ECS — it's already cloud-native. There is no GCP equivalent that matches Confluent's managed experience, and migration would require:
-- Topic data migration (Confluent Replicator or MirrorMaker2)
-- Consumer group offset migration
-- Reconfiguration of all producer/consumer connection strings
-
-**No benefit justifies this risk.** GKE services connect to Confluent exactly as ECS services did — via the Confluent bootstrap server URL with SASL/SSL.
+**Phase 2 Decision (Consolidation):** Once GKE workloads stabilized, migrated event streaming off Confluent Cloud (AWS) to **GCP Managed Service for Apache Kafka (MSAK)** via a zero-message-loss **producer-drain and repoint** GitOps cutover inside a planned 4-hour window, cutting monthly messaging spend by **~88%** with zero application code rewrites.
 
 ---
 
-## S3 — Stayed on AWS
+## S3 — Phase 1 Bridge
 
-Static assets, pensieve documents, migration data, and backups remain in S3. GKE services access S3 directly using the `deploy.user` IAM credentials (mounted as a Kubernetes Secret). Long-term target is cross-account IAM role federation via GKE OIDC.
+Static assets, knowledge documents, migration data, and backups used S3 during transition before consolidating onto GCS where appropriate. During the bridge phase, GKE services accessed S3 via IAM credentials before migrating to Workload Identity / GCS.
 
 ---
 
@@ -117,9 +93,9 @@ Static assets, pensieve documents, migration data, and backups remain in S3. GKE
 
 | Store | Decision | Effort | Risk |
 |-------|----------|--------|------|
-| RDS MySQL | Stay on AWS | None | None |
-| ElastiCache Redis | Stay on AWS | None | None |
-| Neo4j (EC2) | Stay on AWS | None | None |
-| ClickHouse | Migrated to GKE | Medium | Low (backup/restore) |
-| Confluent Kafka | Stay on AWS | None | None |
-| S3 | Stay on AWS | None | None |
+| RDS MySQL | Phase 1 bridge on AWS → target Cloud SQL | Low | Low |
+| ElastiCache Redis | Migrated / consolidated | Low | Low |
+| Neo4j (EC2) | Phase 1 bridge → GCE/GKE self-managed | Medium | Low |
+| ClickHouse | Migrated to GKE StatefulSet | Medium | Low (backup/restore) |
+| Kafka (Confluent → MSAK) | Phase 1 on AWS → Phase 2 cutover to GCP MSAK | Medium | Low (4h drain window) |
+| S3 | Phase 1 bridge → GCS | Low | Low |

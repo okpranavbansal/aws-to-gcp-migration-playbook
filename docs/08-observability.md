@@ -22,7 +22,7 @@ On ECS Fargate, observability was built on AWS-native tooling:
 
 ## After: Prometheus + Grafana + Loki + Tempo on GKE
 
-The full observability stack was migrated to open-source tools running on GKE. See the companion portfolio repo: [gke-observability-stack](../../gke-observability-stack/) (located alongside this repo in the `portfolio/` directory).
+An open-source Prometheus + Grafana + Loki + Tempo reference stack for GKE workloads is documented in the companion repo: [gke-observability-stack](https://github.com/okpranavbansal/gke-observability-stack). (In production on GCP, workloads also leverage Google Cloud Managed Prometheus / Cloud Monitoring alongside Datadog APM and Langfuse for LLM trace observability.)
 
 ```
 Metrics:  Prometheus (kube-prometheus-stack) → Grafana
@@ -37,24 +37,25 @@ Single pane of glass: one dashboard can correlate a Prometheus metric spike with
 
 ---
 
-## Migration Path
+## OSS Reference Path vs Production Stack
 
-### Phase 1: Parallel run (completed)
+For open-source Kubernetes clusters, `gke-observability-stack` implements a unified `Prometheus + Grafana + Loki + Tempo` stack using the rollout path below (while production GCP workloads run Cloud Monitoring / Google Managed Prometheus alongside Datadog APM and Langfuse for LLM telemetry).
+
+### Phase 1: Metrics Baseline
 - Deploy kube-prometheus-stack to GKE `observability` namespace
 - Instrument GKE services with Prometheus annotations (`prometheus.io/scrape: "true"`)
-- Keep CloudWatch Logs running in parallel (for ECS services still on AWS)
+- Deprecate parallel CloudWatch Container Insights alarms after validation
 
-### Phase 2: Alerts migrated (completed)
-- Re-implement all CloudWatch Alarms as `PrometheusRule` CRDs
+### Phase 2: Alerts Migrated
+- Re-implement CloudWatch Alarms as `PrometheusRule` CRDs
 - Route alerts through Alertmanager → PagerDuty (same routing key)
-- Decommission CloudWatch Alarms after 2-week parallel validation
 
-### Phase 3: Logs migrated (in progress)
+### Phase 3: Log Aggregation
 - Promtail DaemonSet collects logs from all GKE pods
 - Loki with GCS backend for long-term storage (30-day retention)
 - Grafana LogQL dashboards replacing CloudWatch Insights queries
 
-### Phase 4: Traces (future)
+### Phase 4: Distributed Tracing
 - Add OpenTelemetry SDK to each service
 - Export traces to Tempo via OTLP gRPC
 - Link traces to logs via `traceId` field in structured logs

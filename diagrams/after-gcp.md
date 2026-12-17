@@ -1,4 +1,4 @@
-# After: GCP Architecture Diagram
+# After: Target GCP Architecture (Post Phase 2 Consolidation)
 
 ```mermaid
 flowchart TD
@@ -8,14 +8,14 @@ flowchart TD
         API_Clients[API Clients]
     end
 
-    subgraph r53 [Route53 - unchanged]
-        DNS[acme.io A → GKE IP\nacme-ai.co A → GKE IP\n...]
+    subgraph dns [Edge DNS - GCP Cloud DNS]
+        DNS[acme.io A → GKE IP\nacme-ai.co A → GKE IP\nGoDaddy registrar unchanged]
     end
 
     subgraph edge [Edge - GCP Global]
         CloudArmor[Cloud Armor\nWAF + DDoS]
         CertMap[GKE Certificate Map\nGoogle-managed TLS]
-        GW[GKE Gateway\ngke-l7-global-external-managed\nprd-copilot-ip static]
+        GW[GKE Gateway\ngke-l7-global-external-managed\nprd-platform-ip static]
     end
 
     subgraph gke [GKE Cluster - asia-southeast1 - prj-acme-prd]
@@ -24,7 +24,7 @@ flowchart TD
             KSOPS[KSOPS plugin\nSOPS decrypt]
         end
 
-        subgraph prd [prd-copilot namespace]
+        subgraph prd [prd-platform namespace]
             subgraph api_layer [API Services]
                 CoreAPI[core-api\nHTTP :8080]
                 GatewayAPI[api-gateway\ngRPC :50051]
@@ -35,7 +35,7 @@ flowchart TD
                 AIOrch[ai-orchestrator\ngRPC :50051]
                 DataEnrich[data-enrichment\nHTTP :8080]
                 Messaging[messaging-service\nHTTP :8080]
-                Others[... 17 more workloads]
+                Others[... consolidated workloads]
             end
 
             subgraph stateful [Stateful Workloads]
@@ -43,11 +43,9 @@ flowchart TD
             end
         end
 
-        subgraph obs [observability namespace]
-            Prometheus[Prometheus]
-            Grafana[Grafana]
-            Loki[Loki + GCS]
-            Tempo[Tempo + GCS]
+        subgraph obs [Observability]
+            GMP[Cloud Monitoring / GMP\n+ Datadog / Langfuse]
+            OSS[Ref: Prometheus + Grafana\n+ Loki + Tempo]
         end
     end
 
@@ -56,15 +54,15 @@ flowchart TD
     end
 
     subgraph artifact [GCP Artifact Registry]
-        AR[asia-southeast1-docker.pkg.dev\nprj-acme-prd/copilot/...]
+        AR[asia-southeast1-docker.pkg.dev\nprj-acme-prd/platform/...]
     end
 
-    subgraph aws_data [AWS Data Layer - unchanged]
-        RDS[(RDS MySQL\nap-southeast-1)]
-        Redis[(ElastiCache Redis)]
-        GraphDB[(Graph DB EC2 ASG)]
-        Confluent[Confluent Cloud Kafka]
-        S3[(S3 Buckets)]
+    subgraph gcp_data [GCP Data & Messaging Layer]
+        CloudSQL[(Cloud SQL\nMySQL)]
+        Memorystore[(Memorystore\nValkey/Redis)]
+        GraphDB[(Neo4j\nself-hosted GCE)]
+        MSAK[GCP MSAK\n3-broker Kafka 3.7.1]
+        GCS[(GCS Buckets)]
     end
 
     Browser --> DNS --> CloudArmor --> GW
@@ -76,13 +74,10 @@ flowchart TD
     ArgoCD -- decrypts via --> KSOPS
     ArgoCD -- deploys --> prd
     AR --> prd
-    prd --> RDS
-    prd --> Redis
+    prd --> CloudSQL
+    prd --> Memorystore
     prd --> GraphDB
-    prd --> Confluent
-    prd --> S3
-    Prometheus -- scrapes --> prd
-    Grafana -- queries --> Prometheus
-    Grafana -- queries --> Loki
-    Grafana -- queries --> Tempo
+    prd --> MSAK
+    prd --> GCS
+    GMP -- monitors --> prd
 ```

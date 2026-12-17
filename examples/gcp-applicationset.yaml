@@ -5,7 +5,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
-  name: copilot-apps-prd
+  name: platform-apps-prd
   namespace: argocd
 spec:
   generators:
@@ -25,7 +25,7 @@ spec:
         argocd.argoproj.io/sync-wave: "10"
     spec:
       destination:
-        namespace: '{{ index (splitList "/" .path.path) 3 }}-copilot'
+        namespace: '{{ index (splitList "/" .path.path) 3 }}-platform'
         server: https://kubernetes.default.svc
       # Ignore GKE-injected annotations and Autopilot-injected resource fields
       ignoreDifferences:
@@ -43,7 +43,7 @@ spec:
             - .spec.template.spec.securityContext.seccompProfile
             - .spec.template.spec.tolerations
             - .spec.template.metadata.annotations."reloader.stakater.com/last-reloaded-from"
-      project: copilot
+      project: platform
       source:
         path: "{{ .path.path }}"
         repoURL: https://github.com/acme-org/iac-gcp.git

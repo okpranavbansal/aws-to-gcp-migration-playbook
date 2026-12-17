@@ -8,7 +8,7 @@ flowchart TD
         API_Clients[API Clients]
     end
 
-    subgraph r53 [Route53 - 48 zones]
+    subgraph r53 [Route 53 - multi-zone]
         DNS_PRD[acme.io\nacme-ai.co\nacme-labs.in\n...]
     end
 
@@ -23,7 +23,7 @@ flowchart TD
         ALB[prd-alb\nHTTP:80 HTTPS:443]
         NLB[prd-nlb\ngraph DB private]
 
-        subgraph b2b [ECS Cluster: prd-b2b - FARGATE + FARGATE_SPOT 50/50]
+        subgraph b2b [ECS Cluster: prd-cluster - FARGATE + FARGATE_SPOT 50/50]
             GatewayAPI[api-gateway\ngRPC :50051]
             CoreAPI[core-api\nHTTP :8080]
             AIOrch[ai-orchestrator\nHTTP :8080]
@@ -64,7 +64,7 @@ flowchart TD
     end
 
     subgraph ecr [ECR - ap-southeast-1]
-        ECR_Repos[37 Repositories\n7-day untagged lifecycle]
+        ECR_Repos[ECR Service Repositories\n7-day untagged lifecycle]
     end
 
     Browser --> DNS_PRD --> WAF --> CF_PRD --> ALB

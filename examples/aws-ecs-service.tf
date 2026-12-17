@@ -1,5 +1,5 @@
 # Sanitized example: ECS service pattern
-# Represents the standard template used across 37 microservices
+# Represents the standard template used across our microservices
 # Derived from real production configuration
 
 module "ecs_service" {

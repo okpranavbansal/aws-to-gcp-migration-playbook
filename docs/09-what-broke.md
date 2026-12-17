@@ -11,6 +11,7 @@ Real production issues encountered during the AWS → GCP migration. No sugar-co
 **Root cause:** GKE automatically adds NEG annotations to Services when the Gateway API backend policy is applied. These annotations change dynamically as NEGs are created in each zone.
 
 **Fix:**
+
 ```yaml
 # applicationset.yaml — add to ignoreDifferences
 ignoreDifferences:
@@ -30,6 +31,7 @@ ignoreDifferences:
 **What happened:** GKE Autopilot automatically injects `resources.requests.ephemeral-storage` and `resources.limits.ephemeral-storage` into every container spec. ArgoCD treated these as drift.
 
 **Fix:**
+
 ```yaml
 ignoreDifferences:
   - group: apps
@@ -80,7 +82,7 @@ metadata:
 provisioner: pd.csi.storage.gke.io
 parameters:
   type: pd-ssd
-reclaimPolicy: Retain           # PVC deletion does NOT delete the PD
+reclaimPolicy: Retain # PVC deletion does NOT delete the PD
 volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
 ```
@@ -96,6 +98,7 @@ allowVolumeExpansion: true
 **Root cause:** Kubernetes Secrets are not hot-reloaded into running pods. Stakater Reloader watches ConfigMap/Secret annotations, but it needs an annotation on the Deployment.
 
 **Fix:** Add annotation to each Deployment:
+
 ```yaml
 metadata:
   annotations:
@@ -108,7 +111,7 @@ And add `reloader.stakater.com/last-reloaded-from` to ArgoCD `ignoreDifferences`
 
 ## Issue 6: Cross-Namespace HTTPRoute to STG ClickHouse from UAT
 
-**What happened:** UAT namespace (`uat-copilot`) needed to reach the STG ClickHouse (`stg-copilot` namespace) because we run a shared ClickHouse for cost saving. Gateway API blocks cross-namespace backend references by default.
+**What happened:** UAT namespace (`uat-platform`) needed to reach the STG ClickHouse (`stg-platform` namespace) because we run a shared ClickHouse for cost saving. Gateway API blocks cross-namespace backend references by default.
 
 **Fix:** `ReferenceGrant` in the target namespace:
 
@@ -117,12 +120,12 @@ apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
 metadata:
   name: allow-uat-to-stg-clickhouse
-  namespace: stg-copilot
+  namespace: stg-platform
 spec:
   from:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
-      namespace: uat-copilot
+      namespace: uat-platform
   to:
     - group: ""
       kind: Service
@@ -136,6 +139,7 @@ spec:
 **What happened (on AWS side):** With 50% FARGATE_SPOT capacity weight, Spot interruptions would kill tasks before the ECS service could schedule replacements. ALB target groups had a 300s deregistration delay which caused in-flight requests to hang.
 
 **Fix on ECS:**
+
 - Reduce deregistration delay to 30s for stateless services
 - Add `SIGTERM` handler in applications to drain connections gracefully
 - Use `minimumHealthyPercent: 100` on all services to ensure replacements before termination

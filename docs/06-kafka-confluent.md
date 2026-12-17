@@ -1,17 +1,17 @@
-# 06 — Kafka & Confluent: Why It Stayed on AWS
+# 06 — Kafka & Confluent: Phase 1 Bridge → Phase 2 GCP MSAK Cutover
 
 ## Summary
 
-Confluent Cloud Kafka was the one component we explicitly decided NOT to migrate. Every microservice that moved from ECS to GKE still talks to the same Confluent cluster on AWS.
+During the initial compute migration (Phase 1), Confluent Cloud Kafka stayed temporarily on AWS so every microservice moving from ECS to GKE kept talking to the same Kafka cluster without risking simultaneous compute and broker changes. In Phase 2, once GKE stabilized, we migrated messaging to **GCP Managed Service for Apache Kafka (MSAK)** via a zero-message-loss drain-and-repoint cutover — reducing monthly messaging spend by **~88%**.
 
 ---
 
-## Our Kafka Setup
+## Our Kafka Setup (Phase 1)
 
 ```hcl
-# Confluent Cloud Standard cluster on AWS ap-southeast-1
+# Phase 1 Confluent Cloud Standard cluster on AWS ap-southeast-1
 resource "confluent_kafka_cluster" "standard" {
-  display_name = "${var.environment}-wyz"
+  display_name = "${var.environment}-platform"
   cloud        = "AWS"
   availability = var.availability   # MULTI_ZONE in prd
   region       = "ap-southeast-1"
@@ -32,29 +32,16 @@ Topics use 7-day retention, 2 min ISR, delete cleanup policy. Partition counts a
 
 ---
 
-## Why We Kept It on AWS
+## Why We Staged Confluent in Phase 1 Before Cutting Over in Phase 2
 
-### 1. Confluent Cloud is already cloud-native
+### 1. Avoid Coupling Compute Cutover and Broker Cutover Risk
+Moving containers from ECS Fargate (Graviton/ARM) to GKE (x86) already changed runtime architecture, IAM identity models, Ingress/Gateway routing and deployment pipelines. Keeping Confluent Cloud on AWS during Phase 1 meant every migrated microservice talked to the exact same Kafka bootstrap endpoints (`SASL_SSL`), preserving clean rollback boundaries.
 
-Confluent Cloud is a managed service — it does not run on ECS or EC2. It is billed per CKU (Confluent Kafka Unit), not per compute instance. There is no "GCP version" of Confluent that is materially different from the AWS version.
+### 2. Regional Cross-Cloud Latency Stayed Within SLO
+GKE (`asia-southeast1`) → Confluent (`AWS ap-southeast-1`) sat in the same Singapore metro region. Measured produce/consume P99 latency remained `< 15ms`, safely within SLO budgets during the GKE stabilization window.
 
-### 2. Migration requires data movement
-
-Moving to Confluent on GCP (or Apache Kafka on GKE) would require:
-- **Topic data migration**: Confluent Replicator or MirrorMaker2 to copy messages in-flight
-- **Consumer group offset migration**: consumers would need to reset offsets and potentially reprocess
-- **Cutover coordination**: producers and consumers need to switch simultaneously
-- **Risk window**: during migration, messages could be lost or duplicated
-
-For a platform with 20+ topics across production environments, this is a multi-week effort with significant risk.
-
-### 3. Cross-cloud latency is acceptable
-
-GKE (asia-southeast1) → Confluent (AWS ap-southeast-1) are in the same geographic region. Measured produce/consume latency: P99 < 15ms. This is within our SLO budget.
-
-### 4. GCP's managed Kafka offering (Pub/Sub) is not a drop-in replacement
-
-Google Cloud Pub/Sub has a fundamentally different API from Kafka. Migrating would require code changes to all producers and consumers — not just config changes.
+### 3. Why Simple Dual-Write Replication Wasn't Used Later
+Running MirrorMaker2 across 20+ topics introduces consumer offset translation edge cases. Instead, once GCP Managed Service for Apache Kafka (`MSAK`) was available and GKE workloads were stable, we executed a clean scheduled drain-and-repoint cutover in Phase 2 rather than maintaining dual-write sync.
 
 ---
 
@@ -75,14 +62,14 @@ The same connection pattern that ECS tasks used — only the runtime (Fargate ta
 
 ---
 
-## Future Consideration
+## Phase 2 Execution: Confluent Cloud → GCP MSAK
 
-If Confluent Cloud ever offers cost parity on GCP, or if the team wants to consolidate everything on GCP, the migration path would be:
+Once GKE workloads were stable, we consolidated messaging onto GCP Managed Service for Apache Kafka (MSAK):
 
-1. Stand up Confluent on GCP (or Kafka on GKE via Strimzi operator)
-2. Use MirrorMaker2 to replicate all topics
-3. Switch consumer groups to new cluster one service at a time
-4. Drain old cluster after all consumers have caught up
-5. Decommission old cluster
-
-This is a well-understood pattern and can be done with near-zero downtime if planned carefully.
+1. Provisioned dedicated 3-broker staging and production MSAK clusters on Kafka 3.7.1 over private VPC access.
+2. Scanned all service codebases for Kafka dependencies and bootstrap config strings; no application code rewrites were needed.
+3. Scheduled a planned 4-hour maintenance window using a strict **producer-drain and repoint** strategy (avoiding dual-write MirrorMaker2 complexity):
+   - Paused producers cleanly.
+   - Drained in-flight consumer lag to zero.
+   - Updated SOPS-encrypted bootstrap configs in Git and synced via ArgoCD/KSOPS.
+4. Verified consumer group offsets and end-to-end event processing with zero message loss, reducing monthly messaging cost by **~88%**.

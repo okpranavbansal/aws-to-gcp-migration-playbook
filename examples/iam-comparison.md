@@ -36,26 +36,26 @@ module "iam_assumable_role_custom" {
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: copilot-sa
-  namespace: prd-copilot
+  name: platform-sa
+  namespace: prd-platform
   annotations:
-    iam.gke.io/gcp-service-account: copilot-gke@prj-acme-prd.iam.gserviceaccount.com
+    iam.gke.io/gcp-service-account: platform-gke@prj-acme-prd.iam.gserviceaccount.com
 ```
 
 ```hcl
 # GCP Service Account (Terraform)
-resource "google_service_account" "copilot_gke" {
-  account_id   = "copilot-gke"
-  display_name = "GKE copilot workload identity SA"
+resource "google_service_account" "platform_gke" {
+  account_id   = "platform-gke"
+  display_name = "GKE platform workload identity SA"
   project      = "prj-acme-prd"
 }
 
 # Bind KSA → GSA
 resource "google_service_account_iam_binding" "workload_identity" {
-  service_account_id = google_service_account.copilot_gke.name
+  service_account_id = google_service_account.platform_gke.name
   role               = "roles/iam.workloadIdentityUser"
   members = [
-    "serviceAccount:prj-acme-prd.svc.id.goog[prd-copilot/copilot-sa]"
+    "serviceAccount:prj-acme-prd.svc.id.goog[prd-platform/platform-sa]"
   ]
 }
 
@@ -63,12 +63,12 @@ resource "google_service_account_iam_binding" "workload_identity" {
 resource "google_project_iam_member" "storage_reader" {
   project = "prj-acme-prd"
   role    = "roles/storage.objectViewer"
-  member  = "serviceAccount:${google_service_account.copilot_gke.email}"
+  member  = "serviceAccount:${google_service_account.platform_gke.email}"
 }
 ```
 
 **Benefits:**
-- Namespace-scoped: prd-copilot SA ≠ stg-copilot SA (blast radius isolated per env)
+- Namespace-scoped: prd-platform SA ≠ stg-platform SA (blast radius isolated per env)
 - No credentials to rotate; GKE metadata server handles token exchange
 - Least-privilege enforced from day 1 (role per resource type, not wildcard)
 

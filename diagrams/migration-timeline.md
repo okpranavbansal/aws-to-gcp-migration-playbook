@@ -36,4 +36,8 @@ gantt
     Resource quotas + LimitRanges  :p5b, 2024-10-20, 14d
     Prometheus observability stack :p5c, 2024-11-01, 21d
     Network policies               :p5d, 2024-11-15, 14d
+
+    section Phase 6 - Platform Consolidation
+    DNS cutover (Route 53 → Cloud DNS) :done, p6a, 2025-12-01, 3d
+    Kafka cutover (Confluent → MSAK)   :done, p6b, 2026-01-10, 1d
 ```

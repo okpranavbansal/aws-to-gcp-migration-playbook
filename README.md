@@ -1,9 +1,9 @@
 # AWS to GCP Migration Playbook
-> Production migration guide: 37 ECS Fargate services → 23 GKE Autopilot workloads with full GitOps via ArgoCD.
+> Production migration guide: Multi-service AWS ECS Fargate platform → GKE Autopilot workloads with full GitOps via ArgoCD, followed by DNS (Cloud DNS) and messaging (GCP MSAK) consolidation.
 
 ![Terraform](https://img.shields.io/badge/Terraform-7B42BC?style=flat&logo=terraform&logoColor=white) ![Kubernetes](https://img.shields.io/badge/Kubernetes-326CE5?style=flat&logo=kubernetes&logoColor=white) ![GCP](https://img.shields.io/badge/GCP-4285F4?style=flat&logo=googlecloud&logoColor=white) ![AWS](https://img.shields.io/badge/AWS-232F3E?style=flat&logo=amazonaws&logoColor=white) ![ArgoCD](https://img.shields.io/badge/ArgoCD-EF7B4D?style=flat&logo=argo&logoColor=white)
 
-A comprehensive guide to migrating a production B2B SaaS platform from **AWS ECS Fargate** (37 microservices) to **Google Kubernetes Engine (GKE)** with full GitOps via ArgoCD.
+A comprehensive guide to migrating a production multi-service B2B SaaS platform from **AWS ECS Fargate** to **Google Kubernetes Engine (GKE)** with full GitOps via ArgoCD, including follow-on Cloud DNS and GCP Managed Service for Apache Kafka (MSAK) consolidation.
 
 ---
 
@@ -13,18 +13,18 @@ A comprehensive guide to migrating a production B2B SaaS platform from **AWS ECS
 |-------|-------------|-------------|
 | Compute | ECS Fargate + Fargate Spot | GKE Autopilot + Spot Pods |
 | Container Registry | ECR (per-service lifecycle) | Artifact Registry |
-| Networking | ALB + CloudFront + Route53 | GKE Gateway API (L7 Global LB) + Cloud Armor |
-| DNS | Route53 (48 hosted zones) | Route53 retained (external) |
+| Networking | ALB + CloudFront + Route 53 | GKE Gateway API (L7 Global LB) + Cloud Armor |
+| DNS | Route 53 (multiple hosted zones) | Cloud DNS (via Phase 1 Route 53 bridge; GoDaddy registrar unchanged) |
 | GitOps | ECS task JSON + manual `apply.sh` | ArgoCD ApplicationSet (fully automated) |
 | Secrets | AWS SSM Parameter Store | SOPS + Age (encrypted in Git) |
 | IAM | ecsTaskExecutionRole (managed policies) | Workload Identity (SA per namespace) |
 | Service Mesh | Cloud Map (AWS service discovery) | GKE native DNS + Gateway HTTPRoutes |
-| Observability | CloudWatch Container Insights | (Prometheus/Grafana/Loki — see gke-observability-stack) |
-| Kafka | Confluent Cloud on AWS | Confluent Cloud on AWS (unchanged) |
-| Graph DB | Neo4j on EC2 ASG | Neo4j on EC2 ASG (unchanged) |
-| OLAP | ClickHouse (self-managed) | ClickHouse StatefulSet on GKE (pd-ssd) |
+| Observability | CloudWatch Container Insights | Cloud Monitoring (GMP) / Datadog (OSS LGTM blueprint in `gke-observability-stack`) |
+| Kafka | Confluent Cloud on AWS | GCP MSAK (via Phase 1 Confluent bridge; ~88% cost cut) |
+| Databases & Storage | RDS MySQL, ElastiCache, S3, Neo4j (EC2) | Cloud SQL, Memorystore, GCS, Neo4j (GCE) |
+| OLAP | ClickHouse (self-managed) | ClickHouse StatefulSet on GKE (`pd-ssd`) |
 
-**Scale:** 37 ECS services → 23 GKE workloads (consolidation) across 3 environments (stg/uat/prd).
+**Scale:** Multi-service ECS Fargate estate consolidated onto GKE Autopilot across 3 environments (stg/uat/prd).
 
 ---
 
@@ -33,7 +33,7 @@ A comprehensive guide to migrating a production B2B SaaS platform from **AWS ECS
 See [docs/01-why-we-migrated.md](docs/01-why-we-migrated.md) for the full decision log.
 
 **Short version:**
-- ECS task JSON sprawl: managing 37 task definition JSONs + `apply.sh` across 3 environments was error-prone
+- ECS task JSON sprawl: managing per-service task definition JSONs + `apply.sh` across 3 environments was error-prone
 - No GitOps: deployments required SSH + manual script runs; no automated drift detection
 - Cost: GKE Autopilot's bin-packing + preemptible nodes cut compute cost further vs Fargate Spot
 - Developer experience: `kubectl` + ArgoCD UI is faster feedback vs ECS console
@@ -53,9 +53,9 @@ flowchart TD
     end
 
     subgraph compute [ECS Fargate Clusters]
-        B2B[wyz-b2b cluster\n20 services]
-        Platform[platform cluster\n10 services]
-        Discovery[discovery cluster\n7 services]
+        B2B[app-b2b cluster\ncore services]
+        Platform[platform cluster\nsupporting services]
+        Discovery[discovery cluster\nenrichment services]
     end
 
     subgraph data [Data Layer]
@@ -80,14 +80,16 @@ flowchart TD
 
 ```mermaid
 flowchart TD
+    CloudDNS[Cloud DNS\nmigrated from Route 53]
+
     subgraph edge [Edge Layer]
         CloudArmor[Cloud Armor WAF]
         GW[GKE Gateway API\nL7 Global LB]
     end
 
     subgraph gke [GKE Cluster]
-        subgraph prd [prd-copilot namespace]
-            Apps[23 Workloads\nDeployments + StatefulSets]
+        subgraph prd [prd-platform namespace]
+            Apps[Consolidated Workloads\nDeployments + StatefulSets]
             CH[ClickHouse StatefulSet\npd-ssd PVC]
         end
         ArgoCD[ArgoCD\nGitOps Controller]
@@ -98,21 +100,27 @@ flowchart TD
         KSOPS[KSOPS Plugin\nSOPS decrypt]
     end
 
-    subgraph data [Unchanged Data Layer]
-        RDS[(RDS MySQL\nvia Cloud SQL Proxy)]
-        Neo4j[(Neo4j EC2 ASG)]
-        Confluent[Confluent Cloud Kafka]
+    subgraph data [Consolidated GCP Data & Messaging]
+        CloudSQL[(Cloud SQL\nMySQL)]
+        Memorystore[(Memorystore\nValkey/Redis)]
+        GCEGraph[(Neo4j\nself-hosted GCE)]
+        MSAK[GCP MSAK\nManaged Kafka]
+        GCS[(GCS Buckets)]
     end
 
-    CloudArmor --> GW --> Apps
+    CloudDNS --> CloudArmor --> GW --> Apps
     ArgoCD -- watches --> Repo
     ArgoCD -- decrypts via --> KSOPS
     ArgoCD -- deploys to --> gke
-    Apps --> RDS
-    Apps --> Neo4j
-    Apps --> Confluent
+    Apps --> CloudSQL
+    Apps --> Memorystore
+    Apps --> GCEGraph
+    Apps --> MSAK
     Apps --> CH
+    Apps --> GCS
 ```
+
+> **Phased Cutover Note:** Phase 1 moved compute (`ECS → GKE`) and `ClickHouse` first while retaining Route 53, Confluent Cloud, RDS, ElastiCache, S3 and Neo4j temporarily as AWS bridges. Phase 2 consolidated DNS (`Cloud DNS`), messaging (`GCP MSAK`, ~88% savings) and data/storage (`Cloud SQL`, `Memorystore`, `GCS`, `Neo4j GCE`) onto GCP (see [Data Layer](docs/05-data-layer.md) and [Kafka](docs/06-kafka-confluent.md)).
 
 ---
 
@@ -124,8 +132,8 @@ flowchart TD
 | 02 | [Architecture Before & After](docs/02-architecture-before-after.md) | Detailed diagrams, component mapping |
 | 03 | [IAM Mapping](docs/03-iam-mapping.md) | ecsTaskExecutionRole → GCP Workload Identity |
 | 04 | [Networking](docs/04-networking.md) | ALB + CloudFront → GKE Gateway API |
-| 05 | [Data Layer](docs/05-data-layer.md) | What moved, what stayed, how |
-| 06 | [Kafka & Confluent](docs/06-kafka-confluent.md) | Why Confluent Cloud was left on AWS |
+| 05 | [Data Layer](docs/05-data-layer.md) | Phase 1 AWS bridges → Phase 2 GCP consolidation |
+| 06 | [Kafka: Confluent → MSAK](docs/06-kafka-confluent.md) | Phase 1 AWS retention & Phase 2 zero-message-loss MSAK cutover (~88% cost cut) |
 | 07 | [GitOps with ArgoCD](docs/07-gitops-argocd.md) | ApplicationSet, KSOPS, sync waves |
 | 08 | [Observability](docs/08-observability.md) | CloudWatch → Prometheus stack plan |
 | 09 | [What Broke](docs/09-what-broke.md) | Real issues hit + how they were fixed |

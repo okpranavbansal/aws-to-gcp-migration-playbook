@@ -5,8 +5,8 @@
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: Gateway
 metadata:
-  name: prd-copilot-gateway
-  namespace: prd-copilot
+  name: prd-platform-gateway
+  namespace: prd-platform
   annotations:
     networking.gke.io/certmap: "prd-acme-corp-map"   # Google-managed certificate map
     argocd.argoproj.io/sync-wave: "0"                 # Apply before HTTPRoutes (wave 10)
@@ -15,7 +15,7 @@ spec:
   gatewayClassName: gke-l7-global-external-managed
   addresses:
     - type: NamedAddress
-      value: prd-copilot-ip    # Static external IP reserved in GCP
+      value: prd-platform-ip    # Static external IP reserved in GCP
   listeners:
     - name: http
       protocol: HTTP

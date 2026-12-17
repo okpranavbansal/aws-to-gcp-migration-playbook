@@ -1,12 +1,12 @@
 # Sanitized example: GKE Deployment
 # Equivalent of the ECS service + task definition in aws-ecs-service.tf
-# Pattern used across all 23 GKE workloads in iac-gcp
+# Pattern used across all GKE workloads in iac-gcp
 
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: billing-service
-  namespace: prd-copilot
+  namespace: prd-platform
   annotations:
     reloader.stakater.com/auto: "true"   # restart pods when secret/configmap changes
 spec:
@@ -21,10 +21,10 @@ spec:
         team: platform
         version: v1
     spec:
-      serviceAccountName: copilot-sa   # Workload Identity SA (see iam-comparison.md)
+      serviceAccountName: platform-sa   # Workload Identity SA (see iam-comparison.md)
       containers:
         - name: billing-service
-          image: asia-southeast1-docker.pkg.dev/prj-acme-prd/copilot/billing-service:latest
+          image: asia-southeast1-docker.pkg.dev/prj-acme-prd/platform/billing-service:latest
           ports:
             - name: http
               containerPort: 8080
@@ -62,7 +62,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: billing-service
-  namespace: prd-copilot
+  namespace: prd-platform
   annotations:
     cloud.google.com/neg: '{"ingress": true}'   # creates NEG for Gateway API
 spec:
@@ -78,7 +78,7 @@ apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: billing-service-pdb
-  namespace: prd-copilot
+  namespace: prd-platform
 spec:
   minAvailable: 1
   selector:
@@ -89,7 +89,7 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: billing-service-hpa
-  namespace: prd-copilot
+  namespace: prd-platform
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
